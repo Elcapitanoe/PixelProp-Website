@@ -59,6 +59,9 @@
     "ryu": "Pixel C"
   };
 
+  const DEVICE_ENTRIES = Object.entries(DEVICE_MAP);
+  const DEVICE_ORDER_INDEX = new Map(DEVICE_ENTRIES.map(([, marketName], index) => [marketName, index]));
+
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -132,7 +135,7 @@
 
   function detectDevice(filename) {
     const lowerName = filename.toLowerCase();
-    for (const [codename, marketName] of Object.entries(DEVICE_MAP)) {
+    for (const [codename, marketName] of DEVICE_ENTRIES) {
       if (lowerName.includes(codename)) {
         return { codename, marketName };
       }
@@ -178,13 +181,10 @@
       });
     });
 
-    const deviceOrder = Object.values(DEVICE_MAP);
     const mergedAssets = Array.from(deviceMap.values()).sort((a, b) => {
-      const idxA = deviceOrder.indexOf(a.marketName);
-      const idxB = deviceOrder.indexOf(b.marketName);
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
+      const idxA = DEVICE_ORDER_INDEX.get(a.marketName) ?? Number.MAX_SAFE_INTEGER;
+      const idxB = DEVICE_ORDER_INDEX.get(b.marketName) ?? Number.MAX_SAFE_INTEGER;
+      if (idxA !== idxB) return idxA - idxB;
       return a.marketName.localeCompare(b.marketName);
     });
 
