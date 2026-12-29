@@ -5,7 +5,6 @@
 [build.environment]
   NODE_VERSION = "22"
 
-# Specific routes mapped first
 [[redirects]]
   from = "/about/"
   to = "/about/index.html"
@@ -22,11 +21,20 @@
   status = 200
 
 [[redirects]]
+  from = "/disclaimer/"
+  to = "/disclaimer/index.html"
+  status = 200
+
+[[redirects]]
   from = "/downloads/"
   to = "/downloads/index.html"
   status = 200
 
-# Fallback for SPA behavior
+[[redirects]]
+  from = "/changelogs/"
+  to = "/changelogs/index.html"
+  status = 200
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
