@@ -61,16 +61,22 @@
 
   const DEVICE_ENTRIES = Object.entries(DEVICE_MAP);
   const DEVICE_ORDER_INDEX = new Map(DEVICE_ENTRIES.map(([, marketName], index) => [marketName, index]));
+  const HTML_ESCAPE_MAP = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  };
+  const SHA256_REGEX = /^[a-fA-F0-9]{64}$/;
+  const SHA256_WORD_REGEX = /\b[a-fA-F0-9]{64}\b/;
+  const MAX_VERIFICATION_FILE_SIZE = 128 * 1024 * 1024;
 
-  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => HTML_ESCAPE_MAP[c]);
 
-  // Clear the token key used by the legacy browser implementation.
   try {
     window.localStorage.removeItem("GH_TOKEN");
-  } catch {
-    // Storage can be disabled by browser privacy settings.
-  }
+  } catch {}
 
   const safeReleaseAssetUrl = (value, owner, repo) => {
     try {
@@ -112,20 +118,16 @@
     return data;
   }
 
-  function getChecksum(asset, body) {
-    const validSha256 = (value) => /^[a-fA-F0-9]{64}$/.test(value);
-
+  function getChecksum(asset, bodyLines) {
     if (typeof asset.digest === "string") {
       const digest = asset.digest.replace(/^sha256:/i, "").trim();
-      if (validSha256(digest)) return digest.toLowerCase();
+      if (SHA256_REGEX.test(digest)) return digest.toLowerCase();
     }
 
-    if (body) {
-      const sha256Regex = /\b[a-fA-F0-9]{64}\b/;
-      const lines = body.split("\n");
-      const targetLine = lines.find(line => line.includes(asset.name) && sha256Regex.test(line));
+    if (bodyLines.length) {
+      const targetLine = bodyLines.find((line) => line.includes(asset.name) && SHA256_WORD_REGEX.test(line));
       if (targetLine) {
-        const match = targetLine.match(sha256Regex);
+        const match = targetLine.match(SHA256_WORD_REGEX);
         if (match) return match[0].toLowerCase();
       }
     }
@@ -148,34 +150,40 @@
     if (!releases || !releases.length) return null;
 
     const deviceMap = new Map();
+    let totalDownloads = 0;
 
     releases.forEach((rel, index) => {
       if (!rel || typeof rel !== "object" || Array.isArray(rel)) return;
 
       const isLatest = index === 0;
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      let bodyLines = null;
 
       assets.forEach((asset) => {
         if (!asset || typeof asset !== "object" || Array.isArray(asset)) return;
 
-        const assetName = typeof asset.name === "string" ? asset.name : "";
-        if (!assetName || assetName.length > 512) return;
-
         const downloadCount = Number.isSafeInteger(asset.download_count) && asset.download_count >= 0
           ? asset.download_count
           : 0;
-        const safeAsset = { ...asset, name: assetName, download_count: downloadCount };
+        totalDownloads = Math.min(Number.MAX_SAFE_INTEGER, totalDownloads + downloadCount);
+
+        const assetName = typeof asset.name === "string" ? asset.name : "";
+        if (!assetName || assetName.length > 512) return;
+
         const { codename, marketName } = detectDevice(assetName);
         const key = codename.toLowerCase();
 
-        // Releases are newest-first, so the first asset for a device wins.
         if (!deviceMap.has(key)) {
+          if (bodyLines === null) {
+            bodyLines = typeof rel.body === "string" && rel.body ? rel.body.split("\n") : [];
+          }
+          const safeAsset = { ...asset, name: assetName, download_count: downloadCount };
           deviceMap.set(key, {
             asset: safeAsset,
             release: rel,
             isLatest,
             marketName,
-            checksum: getChecksum(safeAsset, typeof rel.body === "string" ? rel.body : "")
+            checksum: getChecksum(safeAsset, bodyLines),
           });
         }
       });
@@ -188,18 +196,9 @@
       return a.marketName.localeCompare(b.marketName);
     });
 
-    const totalDownloads = releases.reduce((sum, rel) => {
-      const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-      return assets.reduce((runningTotal, asset) => {
-        const count = asset?.download_count;
-        if (!Number.isSafeInteger(count) || count < 0) return runningTotal;
-        return Math.min(Number.MAX_SAFE_INTEGER, runningTotal + count);
-      }, sum);
-    }, 0);
-
     return {
       mergedAssets,
-      totalDownloads
+      totalDownloads,
     };
   }
 
@@ -219,10 +218,12 @@
       if (mergedAssets.length) {
         assetsHtml = '<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">' +
           mergedAssets.map(({ asset, release, isLatest, marketName, checksum }) => {
-            const fileNameRaw = asset.name || "";
-            const fileName = esc(fileNameRaw);
             const safeDownloadUrl = safeReleaseAssetUrl(asset.browser_download_url, owner, repo);
             if (!safeDownloadUrl) return "";
+
+            const fileName = esc(asset.name || "");
+            const escapedMarketName = esc(marketName);
+            const escapedChecksum = esc(checksum);
             const dlUrl = esc(safeDownloadUrl);
             const dlCount = Number.isSafeInteger(asset.download_count) && asset.download_count >= 0
               ? asset.download_count
@@ -237,7 +238,7 @@
             <div class="bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl p-5 hover:border-blue-300 dark:hover:border-blue-500/50 hover:shadow-md dark:hover:shadow-blue-500/5 transition duration-300 flex flex-col justify-between group h-full">
               <div class="mb-4">
                 <div class="flex items-center justify-between gap-3 mb-3">
-                  <h3 class="text-base font-bold text-slate-900 dark:text-white leading-tight truncate" title="${esc(marketName)}">${esc(marketName)}</h3>
+                  <h3 class="text-base font-bold text-slate-900 dark:text-white leading-tight truncate" title="${escapedMarketName}">${escapedMarketName}</h3>
                   <div class="shrink-0">
                     ${statusBadge}
                   </div>
@@ -261,8 +262,8 @@
               <div class="flex items-center gap-2 pt-4 border-t border-slate-200/60 dark:border-white/10 mt-auto">
                 <a href="${dlUrl}" class="flex-1 text-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-lg shadow-blue-500/20 active:scale-95" target="_blank" rel="noopener noreferrer">Download</a>
                 <button type="button" class="px-3 py-2 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10 text-xs font-mono font-medium rounded-lg transition show-checksum-btn active:scale-95" 
-                  data-filename="${esc(fileNameRaw)}" 
-                  data-checksum="${esc(checksum)}">SHA-256</button>
+                  data-filename="${fileName}" 
+                  data-checksum="${escapedChecksum}">SHA-256</button>
               </div>
             </div>`;
           }).join("") + '</div>';
@@ -297,14 +298,28 @@
       title: document.getElementById("modalFileName"),
       body: document.getElementById("modalChecksumData"),
       close: document.getElementById("modalCloseBtn"),
+      copyBtn: document.getElementById("modalCopyBtn"),
       backdrop: document.getElementById("modalBackdrop"),
       fileInput: document.getElementById("fileVerifierInput"),
       dropZone: document.getElementById("dropZone"),
       result: document.getElementById("verifierResult"),
-      promptText: document.getElementById("verifierPromptText")
+      promptText: document.getElementById("verifierPromptText"),
     };
 
     let targetChecksum = "";
+    let copyResetTimer = null;
+    const defaultCopyLabel = elements.copyBtn ? elements.copyBtn.textContent : "Copy";
+
+    const resetCopyButton = () => {
+      if (copyResetTimer !== null) {
+        clearTimeout(copyResetTimer);
+        copyResetTimer = null;
+      }
+      if (elements.copyBtn) {
+        elements.copyBtn.textContent = defaultCopyLabel;
+        elements.copyBtn.classList.remove("bg-green-600", "text-white");
+      }
+    };
 
     const resetVerifier = () => {
       if (elements.fileInput) elements.fileInput.value = "";
@@ -317,18 +332,37 @@
       }
     };
 
-    const closeModal = () => {
-      modal.classList.add("hidden");
-      resetVerifier();
+    const renderVerifierState = (isMatch, computedHash) => {
+      const tone = isMatch ? "emerald" : "rose";
+      const label = isMatch ? "Checksum Match" : "Checksum Mismatch";
+      const iconPath = isMatch
+        ? "M5 13l4 4L19 7"
+        : "M6 18L18 6M6 6l12 12";
+      elements.result.className = `mt-2 p-3 rounded-xl border border-${tone}-200 dark:border-${tone}-500/20 bg-${tone}-50/50 dark:bg-${tone}-500/10 text-xs font-mono text-${tone}-800 dark:text-${tone}-300 space-y-1`;
+      elements.result.innerHTML = `
+        <div class="flex items-center gap-1.5 font-bold text-${tone}-600 dark:text-${tone}-400">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${iconPath}"></path></svg>
+          ${label}
+        </div>
+        <div class="text-[11px] text-${tone}-700 dark:text-${tone}-400/90 break-all select-all">${computedHash}</div>
+      `;
     };
 
-    const MAX_VERIFICATION_FILE_SIZE = 128 * 1024 * 1024; // 128 MiB; SubtleCrypto requires the whole file in memory.
+    const closeModal = () => {
+      modal.classList.add("hidden");
+      resetCopyButton();
+      resetVerifier();
+    };
 
     const computeSHA256 = async (file) => {
       const buffer = await file.arrayBuffer();
       const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+      const hashBytes = new Uint8Array(hashBuffer);
+      let hex = "";
+      for (let i = 0; i < hashBytes.length; i++) {
+        hex += hashBytes[i].toString(16).padStart(2, "0");
+      }
+      return hex;
     };
 
     const handleFileVerification = async (file) => {
@@ -348,50 +382,50 @@
         return;
       }
 
-      if (!/^[a-f0-9]{64}$/i.test(targetChecksum)) {
+      if (!SHA256_REGEX.test(targetChecksum)) {
         elements.result.className = "mt-2 p-3 rounded-xl border border-amber-200 dark:border-amber-500/20 bg-amber-50 dark:bg-amber-500/10 text-xs font-mono text-amber-800 dark:text-amber-300";
         elements.result.textContent = "A valid published SHA-256 checksum is not available for this file.";
         elements.result.classList.remove("hidden");
         return;
       }
 
-      elements.promptText.replaceChildren(document.createTextNode("Scanning: "));
-      const fileNameLabel = document.createElement("span");
-      fileNameLabel.className = "font-mono text-slate-900 dark:text-white";
-      fileNameLabel.textContent = file.name;
-      elements.promptText.appendChild(fileNameLabel);
+      if (elements.promptText) {
+        elements.promptText.replaceChildren(document.createTextNode("Scanning: "));
+        const fileNameLabel = document.createElement("span");
+        fileNameLabel.className = "font-mono text-slate-900 dark:text-white";
+        fileNameLabel.textContent = file.name;
+        elements.promptText.appendChild(fileNameLabel);
+      }
+
       elements.result.className = "mt-2 p-3 rounded-xl border border-blue-200 dark:border-blue-500/20 bg-blue-50/50 dark:bg-blue-500/10 text-xs font-mono text-blue-700 dark:text-blue-400";
       elements.result.textContent = "Computing SHA-256 hash...";
       elements.result.classList.remove("hidden");
 
       try {
         const computedHash = await computeSHA256(file);
-        const isMatch = computedHash.toLowerCase() === targetChecksum.trim().toLowerCase();
-
-        if (isMatch) {
-          elements.result.className = "mt-2 p-3 rounded-xl border border-emerald-200 dark:border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-500/10 text-xs font-mono text-emerald-800 dark:text-emerald-300 space-y-1";
-          elements.result.innerHTML = `
-            <div class="flex items-center gap-1.5 font-bold text-emerald-600 dark:text-emerald-400">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
-              Checksum Match
-            </div>
-            <div class="text-[11px] text-emerald-700 dark:text-emerald-400/90 break-all select-all">${computedHash}</div>
-          `;
-        } else {
-          elements.result.className = "mt-2 p-3 rounded-xl border border-rose-200 dark:border-rose-500/20 bg-rose-50/50 dark:bg-rose-500/10 text-xs font-mono text-rose-800 dark:text-rose-300 space-y-1";
-          elements.result.innerHTML = `
-            <div class="flex items-center gap-1.5 font-bold text-rose-600 dark:text-rose-400">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-              Checksum Mismatch
-            </div>
-            <div class="text-[11px] text-rose-700 dark:text-rose-400/90 break-all select-all">${computedHash}</div>
-          `;
-        }
+        const isMatch = computedHash === targetChecksum.trim().toLowerCase();
+        renderVerifierState(isMatch, computedHash);
       } catch (err) {
         elements.result.className = "mt-2 p-3 rounded-xl border border-rose-200 dark:border-rose-500/20 bg-rose-50 dark:bg-rose-500/10 text-xs font-mono text-rose-700 dark:text-rose-400";
         elements.result.textContent = `Error: ${err.message || "Failed to read file"}`;
       }
     };
+
+    if (elements.copyBtn) {
+      elements.copyBtn.addEventListener("click", async () => {
+        resetCopyButton();
+        try {
+          await navigator.clipboard.writeText(targetChecksum);
+          elements.copyBtn.textContent = "Copied ✓";
+          elements.copyBtn.classList.add("bg-green-600", "text-white");
+          copyResetTimer = setTimeout(() => {
+            resetCopyButton();
+          }, 1500);
+        } catch {
+          elements.copyBtn.textContent = "Failed";
+        }
+      });
+    }
 
     if (elements.fileInput) {
       elements.fileInput.addEventListener("change", (e) => {
@@ -402,13 +436,13 @@
     }
 
     if (elements.dropZone) {
-      ["dragenter", "dragover"].forEach(evt => {
+      ["dragenter", "dragover"].forEach((evt) => {
         elements.dropZone.addEventListener(evt, (e) => {
           e.preventDefault();
           elements.dropZone.classList.add("border-blue-500", "bg-blue-50/50", "dark:bg-blue-500/10");
         });
       });
-      ["dragleave", "drop"].forEach(evt => {
+      ["dragleave", "drop"].forEach((evt) => {
         elements.dropZone.addEventListener(evt, (e) => {
           e.preventDefault();
           elements.dropZone.classList.remove("border-blue-500", "bg-blue-50/50", "dark:bg-blue-500/10");
@@ -423,35 +457,22 @@
 
     document.addEventListener("click", (ev) => {
       const btn = ev.target.closest(".show-checksum-btn");
-      if (btn) {
-        targetChecksum = btn.dataset.checksum || "";
-        elements.title.textContent = btn.dataset.filename;
-        elements.body.textContent = targetChecksum;
-        resetVerifier();
-        modal.classList.remove("hidden");
+      if (!btn) return;
+      targetChecksum = btn.dataset.checksum || "";
+      if (elements.title) elements.title.textContent = btn.dataset.filename || "";
+      if (elements.body) elements.body.textContent = targetChecksum;
+      resetCopyButton();
+      resetVerifier();
+      modal.classList.remove("hidden");
+    });
 
-        const copyBtn = document.getElementById("modalCopyBtn");
-        const newBtn = copyBtn.cloneNode(true);
-        copyBtn.parentNode.replaceChild(newBtn, copyBtn);
-
-        newBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(targetChecksum);
-            const originalText = newBtn.textContent;
-            newBtn.textContent = "Copied ✓";
-            newBtn.classList.add("bg-green-600", "text-white");
-            setTimeout(() => {
-              newBtn.textContent = originalText;
-              newBtn.classList.remove("bg-green-600", "text-white");
-            }, 1500);
-          } catch {
-            newBtn.textContent = "Failed";
-          }
-        });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !modal.classList.contains("hidden")) {
+        closeModal();
       }
     });
 
-    elements.close.addEventListener("click", closeModal);
+    if (elements.close) elements.close.addEventListener("click", closeModal);
     if (elements.backdrop) elements.backdrop.addEventListener("click", closeModal);
   }
 
@@ -463,7 +484,13 @@
       const promises = SOURCES.map(async (src) => {
         try {
           const releases = await fetchRecentReleases(src.owner, src.repo, 2);
-          return releases && releases.length ? { ...src, releases } : null;
+          if (!releases || !releases.length) return null;
+          const publishedTime = releases[0]?.published_at ? new Date(releases[0].published_at).getTime() : 0;
+          return {
+            ...src,
+            releases,
+            sortTime: Number.isFinite(publishedTime) ? publishedTime : 0,
+          };
         } catch (e) {
           console.error(`Skipping ${src.repo}:`, e);
           return null;
@@ -471,15 +498,10 @@
       });
 
       const results = (await Promise.all(promises)).filter(Boolean);
-      results.sort((a, b) => {
-        const dateA = a.releases[0] ? new Date(a.releases[0].published_at) : 0;
-        const dateB = b.releases[0] ? new Date(b.releases[0].published_at) : 0;
-        return dateB - dateA;
-      });
+      results.sort((a, b) => b.sortTime - a.sortTime);
 
       latestEl.innerHTML = renderReleaseBlock(results);
       initChecksumModals();
-
     } catch (err) {
       console.error(err);
       latestEl.innerHTML = `<div class="p-6 bg-red-50 text-red-600 rounded-xl text-center">System Error: ${esc(err.message)}</div>`;

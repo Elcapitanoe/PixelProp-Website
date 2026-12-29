@@ -169,19 +169,22 @@
 
   <script>
     const tabs = ["stable", "beta", "website"];
+    const PER_PAGE = 5;
+    const MAX_PAGE = 100;
     const allowedCommitRepositories = new Set([
       "pixel-props/build.prop",
       "elcapitanoe/build-prop-beta",
       "elcapitanoe/pixelprop-website",
     ]);
-
-    const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    const HTML_ESCAPE_MAP = {
       "&": "&amp;",
       "<": "&lt;",
       ">": "&gt;",
       '"': "&quot;",
       "'": "&#39;",
-    })[char]);
+    };
+
+    const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char]);
 
     function safeCommitUrl(value) {
       try {
@@ -221,14 +224,16 @@
     }
 
     const appState = {
-      stable: { page: 1, repo: "Pixel-Props/build.prop" },
-      beta: { page: 1, repo: "Elcapitanoe/Build-Prop-BETA" },
-      website: { page: 1, repo: "Elcapitanoe/PixelProp-Website" },
+      stable: { page: 1, requestId: 0, repo: "Pixel-Props/build.prop" },
+      beta: { page: 1, requestId: 0, repo: "Elcapitanoe/Build-Prop-BETA" },
+      website: { page: 1, requestId: 0, repo: "Elcapitanoe/PixelProp-Website" },
     };
 
     async function loadCommits(type) {
       const listId = `list-${type}`;
       const container = document.getElementById(listId);
+      const config = appState[type];
+      const currentRequestId = ++config.requestId;
 
       container.innerHTML = `
                 <div class="pl-8 md:pl-12 space-y-8 animate-pulse">
@@ -244,15 +249,15 @@
                     </div>
                 </div>`;
 
-      const config = appState[type];
       const [owner, repo] = config.repo.split("/");
-      const query = new URLSearchParams({ per_page: "5", page: String(config.page) });
+      const query = new URLSearchParams({ per_page: String(PER_PAGE), page: String(config.page) });
       const url = `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?${query}`;
 
       try {
         const res = await fetch(url, { method: "GET", credentials: "omit", redirect: "error" });
         if (!res.ok) throw new Error("Rate Limit");
         const data = await res.json();
+        if (currentRequestId !== config.requestId) return;
         if (!Array.isArray(data)) throw new Error("Invalid GitHub API response");
 
         if (data.length === 0) {
@@ -263,6 +268,7 @@
 
         const html = data.map((item, index) => {
           const rawMessage = String(item?.commit?.message ?? "").split("\n")[0];
+          const lowerMessage = rawMessage.toLowerCase();
           const rawAuthor = String(item?.author?.login ?? item?.commit?.author?.name ?? "Unknown");
           const msg = escapeHTML(rawMessage);
           const author = escapeHTML(rawAuthor);
@@ -280,11 +286,11 @@
 
           let borderColor = "border-slate-200 dark:border-white/10";
 
-          if (rawMessage.toLowerCase().startsWith("feat")) {
+          if (lowerMessage.startsWith("feat")) {
             borderColor = "border-green-200 dark:border-green-500/20";
-          } else if (rawMessage.toLowerCase().startsWith("fix")) {
+          } else if (lowerMessage.startsWith("fix")) {
             borderColor = "border-red-200 dark:border-red-500/20";
-          } else if (rawMessage.toLowerCase().startsWith("chore") || rawMessage.toLowerCase().startsWith("refactor")) {
+          } else if (lowerMessage.startsWith("chore") || lowerMessage.startsWith("refactor")) {
             borderColor = "border-purple-200 dark:border-purple-500/20";
           }
 
@@ -325,8 +331,9 @@
         }).join("");
 
         container.innerHTML = html;
-        updatePaginationUI(type, false);
+        updatePaginationUI(type, data.length < PER_PAGE);
       } catch (err) {
+        if (currentRequestId !== config.requestId) return;
         container.innerHTML = `<div class="pl-8 md:pl-12 p-4 rounded-xl bg-red-50 dark:bg-red-500/10 border border-red-100 dark:border-red-500/20 text-red-600 dark:text-red-400 text-sm">Failed to load commits. API Rate Limit might be reached.</div>`;
       }
     }
@@ -347,7 +354,7 @@
         btnPrev.classList.remove("cursor-not-allowed", "opacity-50");
       }
 
-      if (isEnd) {
+      if (isEnd || page >= MAX_PAGE) {
         btnNext.disabled = true;
         btnNext.classList.add("cursor-not-allowed", "opacity-50");
       } else {
@@ -357,7 +364,9 @@
     }
 
     function changePage(type, direction) {
-      appState[type].page += direction;
+      const nextPage = Math.max(1, Math.min(MAX_PAGE, appState[type].page + direction));
+      if (nextPage === appState[type].page) return;
+      appState[type].page = nextPage;
       loadCommits(type);
       document.getElementById(`list-${type}`).scrollIntoView({ behavior: "smooth", block: "start" });
     }

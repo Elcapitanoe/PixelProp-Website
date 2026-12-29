@@ -20,6 +20,17 @@ const MAX_UPSTREAM_BODY_BYTES = 2 * 1024 * 1024;
 const RELEASE_CACHE_TTL_SECONDS = 60 * 60;
 const COMMIT_EDGE_CACHE_TTL_SECONDS = 60;
 
+const DIGITS_REGEX = /^\d+$/;
+const SHA_REGEX = /^[A-Za-z0-9._/-]{1,128}$/;
+const JSON_PLUS_TYPE_REGEX = /^application\/[a-z0-9.!#$&^_-]+\+json$/;
+const RELEASE_QUERY_KEYS = new Set(["per_page"]);
+const COMMIT_QUERY_KEYS = new Set(["per_page", "page", "sha"]);
+const PASSTHROUGH_HEADERS = Object.freeze([
+  "x-ratelimit-remaining",
+  "x-ratelimit-reset",
+  "retry-after",
+]);
+
 const JSON_HEADERS = Object.freeze({
   "Content-Type": "application/json; charset=utf-8",
   "X-Content-Type-Options": "nosniff",
@@ -37,7 +48,7 @@ function jsonError(status, message) {
 
 function parsePositiveInteger(value, fallback, maximum) {
   if (value === null) return fallback;
-  if (!/^\d+$/.test(value)) return null;
+  if (!DIGITS_REGEX.test(value)) return null;
 
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
@@ -47,9 +58,19 @@ function parsePositiveInteger(value, fallback, maximum) {
   return parsed;
 }
 
+function normalizeQuery(url) {
+  return JSON.stringify(
+    [...url.searchParams.entries()].sort(([keyA, valueA], [keyB, valueB]) => {
+      if (keyA !== keyB) return keyA < keyB ? -1 : 1;
+      if (valueA !== valueB) return valueA < valueB ? -1 : 1;
+      return 0;
+    }),
+  );
+}
+
 async function readBoundedBody(response, maximumBytes) {
   const contentLength = response.headers.get("content-length");
-  if (contentLength !== null && /^\d+$/.test(contentLength) && Number(contentLength) > maximumBytes) {
+  if (contentLength !== null && DIGITS_REGEX.test(contentLength) && Number(contentLength) > maximumBytes) {
     await response.body?.cancel().catch(() => {});
     const error = new Error("Upstream response exceeded size limit");
     error.code = "UPSTREAM_RESPONSE_TOO_LARGE";
@@ -124,9 +145,7 @@ export async function onRequest({ request, params }) {
   }
 
   const requestUrl = new URL(request.url);
-  const allowedQueryKeys = endpoint === "releases"
-    ? new Set(["per_page"])
-    : new Set(["per_page", "page", "sha"]);
+  const allowedQueryKeys = endpoint === "releases" ? RELEASE_QUERY_KEYS : COMMIT_QUERY_KEYS;
 
   for (const key of requestUrl.searchParams.keys()) {
     if (!allowedQueryKeys.has(key) || requestUrl.searchParams.getAll(key).length !== 1) {
@@ -153,11 +172,10 @@ export async function onRequest({ request, params }) {
   }
 
   const sha = requestUrl.searchParams.get("sha");
-  if (sha !== null && (!/^[A-Za-z0-9._/-]{1,128}$/.test(sha) || sha.includes(".."))) {
+  if (sha !== null && (!SHA_REGEX.test(sha) || sha.includes(".."))) {
     return jsonError(400, "Invalid sha value");
   }
 
-  // Only allowlisted repository and endpoint values reach GitHub.
   const upstreamUrl = new URL(
     `https://api.github.com/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/${endpoint}`,
   );
@@ -173,7 +191,6 @@ export async function onRequest({ request, params }) {
   try {
     const upstreamResponse = await fetch(upstreamUrl, {
       method: "GET",
-      // Accept canonical redirects only when the final API URL is unchanged in scope.
       redirect: "follow",
       signal: controller.signal,
       headers: {
@@ -195,10 +212,6 @@ export async function onRequest({ request, params }) {
       const sameOrigin = finalUrl.origin === "https://api.github.com" &&
         !finalUrl.username && !finalUrl.password;
       const samePath = finalUrl.pathname.toLowerCase() === upstreamUrl.pathname.toLowerCase();
-      const normalizeQuery = (url) => JSON.stringify(
-        [...url.searchParams.entries()].sort(([keyA, valueA], [keyB, valueB]) =>
-          keyA.localeCompare(keyB) || valueA.localeCompare(valueB)),
-      );
       const sameQuery = normalizeQuery(finalUrl) === normalizeQuery(upstreamUrl);
       if (!sameOrigin || !samePath || !sameQuery) {
         await upstreamResponse.body?.cancel().catch(() => {});
@@ -211,7 +224,7 @@ export async function onRequest({ request, params }) {
       .trim()
       .toLowerCase();
     const isJsonContentType = contentType === "application/json" ||
-      /^application\/[a-z0-9.!#$&^_-]+\+json$/.test(contentType);
+      JSON_PLUS_TYPE_REGEX.test(contentType);
 
     if (!isJsonContentType) {
       await upstreamResponse.body?.cancel().catch(() => {});
@@ -224,8 +237,6 @@ export async function onRequest({ request, params }) {
       "Cache-Control": "no-store",
     };
 
-    // Cache public release metadata for one hour. ZIPs remain direct GitHub
-    // downloads; commit responses revalidate in browsers and use a short edge TTL.
     if (upstreamResponse.status === 200 && endpoint === "releases") {
       responseHeaders["Cache-Control"] = `public, max-age=${RELEASE_CACHE_TTL_SECONDS}`;
       responseHeaders["Cloudflare-CDN-Cache-Control"] = `public, max-age=${RELEASE_CACHE_TTL_SECONDS}`;
@@ -234,7 +245,7 @@ export async function onRequest({ request, params }) {
       responseHeaders["Cloudflare-CDN-Cache-Control"] = `public, max-age=${COMMIT_EDGE_CACHE_TTL_SECONDS}`;
     }
 
-    for (const headerName of ["x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"]) {
+    for (const headerName of PASSTHROUGH_HEADERS) {
       const value = upstreamResponse.headers.get(headerName);
       if (value !== null) responseHeaders[headerName] = value;
     }
@@ -249,7 +260,6 @@ export async function onRequest({ request, params }) {
     }
 
     const timedOut = error?.name === "AbortError";
-    // Return a generic error while keeping diagnostics bounded in function logs.
     console.error("[PixelProp API] Upstream request failed", {
       name: typeof error?.name === "string" ? error.name.slice(0, 80) : "Error",
       message: typeof error?.message === "string" ? error.message.slice(0, 200) : "Unknown error",
