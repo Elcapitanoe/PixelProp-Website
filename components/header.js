@@ -21,45 +21,37 @@ class MyHeader extends HTMLElement {
       return currentPath.includes(cleanLink);
     };
 
-    const renderDesktopLinks = () => {
-      return menuItems.map(item => {
-        const isActive = checkActive(item.link);
+    const renderDesktopLinks = () => menuItems.map((item) => {
+      const isActive = checkActive(item.link);
+      const baseClasses = "relative px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors";
+      const activeClasses = "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 font-semibold";
+      const inactiveClasses = "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5";
+      const className = isActive ? `${baseClasses} ${activeClasses}` : `${baseClasses} ${inactiveClasses}`;
 
-        const baseClasses = "relative px-3.5 py-1.5 rounded-lg text-sm font-medium transition-colors";
-        const activeClasses = "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 font-semibold";
-        const inactiveClasses = "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5";
-
-        const className = isActive ? `${baseClasses} ${activeClasses}` : `${baseClasses} ${inactiveClasses}`;
-
-        return `
+      return `
           <a href="${item.link}" ${item.target ? `target="${item.target}" rel="noopener noreferrer"` : ''} class="${className}">
              <span class="relative z-10">${item.name}</span>
           </a>
         `;
-      }).join('');
-    };
+    }).join('');
 
-    const renderMobileLinks = () => {
-      return menuItems.map(item => {
-        const isActive = checkActive(item.link);
+    const renderMobileLinks = () => menuItems.map((item) => {
+      const isActive = checkActive(item.link);
+      const baseClasses = "flex items-center justify-between w-full px-5 py-4 text-base font-medium border-l-[3px] transition-all duration-300";
+      const activeClasses = "border-blue-500 bg-gradient-to-r from-blue-50 to-transparent dark:from-blue-500/10 dark:to-transparent text-blue-700 dark:text-blue-400";
+      const inactiveClasses = "border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-200";
+      const className = isActive ? `${baseClasses} ${activeClasses}` : `${baseClasses} ${inactiveClasses}`;
+      const arrowIcon = isActive
+        ? `<svg class="w-4 h-4 text-blue-500 drop-shadow-[0_0_8px_rgba(59,130,246,0.5)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`
+        : `<svg class="w-4 h-4 text-slate-300 dark:text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`;
 
-        const baseClasses = "flex items-center justify-between w-full px-5 py-4 text-base font-medium border-l-[3px] transition-all duration-300";
-        const activeClasses = "border-blue-500 bg-gradient-to-r from-blue-50 to-transparent dark:from-blue-500/10 dark:to-transparent text-blue-700 dark:text-blue-400";
-        const inactiveClasses = "border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-200";
-
-        const className = isActive ? `${baseClasses} ${activeClasses}` : `${baseClasses} ${inactiveClasses}`;
-        const arrowIcon = isActive
-          ? `<svg class="w-4 h-4 text-blue-500 drop-shadow-[0_0_8px_rgba(59,130,246,0.5)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`
-          : `<svg class="w-4 h-4 text-slate-300 dark:text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>`;
-
-        return `
+      return `
           <a href="${item.link}" ${item.target ? `target="${item.target}" rel="noopener noreferrer"` : ''} class="${className}">
              <span>${item.name}</span>
              ${arrowIcon}
           </a>
         `;
-      }).join('');
-    };
+    }).join('');
 
     const sunIcon = `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>`;
     const moonIcon = `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>`;
@@ -105,7 +97,7 @@ class MyHeader extends HTMLElement {
                  <span id="icon-moon-mobile" class="hidden">${moonIcon}</span>
               </button>
 
-              <button id="mobile-menu-btn" class="p-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition focus:outline-none active:scale-95" aria-label="Menu">
+              <button id="mobile-menu-btn" class="p-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition focus:outline-none active:scale-95" aria-label="Menu" aria-expanded="false" aria-controls="mobile-menu">
                 <svg id="menu-icon-open" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
                   <line x1="4" y1="6" x2="20" y2="6"></line>
                   <line x1="4" y1="12" x2="20" y2="12"></line>
@@ -138,11 +130,23 @@ class MyHeader extends HTMLElement {
       </nav>
     `;
 
+    this.menuEl = this.querySelector('#mobile-menu');
+    this.menuBtnEl = this.querySelector('#mobile-menu-btn');
+    this.iconOpenEl = this.querySelector('#menu-icon-open');
+    this.iconCloseEl = this.querySelector('#menu-icon-close');
+    this.iconTargets = [
+      { sun: this.querySelector('#icon-sun-desktop'), moon: this.querySelector('#icon-moon-desktop') },
+      { sun: this.querySelector('#icon-sun-mobile'), moon: this.querySelector('#icon-moon-mobile') }
+    ];
+
     this.initializeEvents();
     this.updateIcons();
   }
 
   initializeEvents() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+
     this.addEventListener('click', (e) => {
       const btnMenu = e.target.closest('#mobile-menu-btn');
       const link = e.target.closest('a');
@@ -150,73 +154,52 @@ class MyHeader extends HTMLElement {
 
       if (btnMenu) {
         this.toggleMenu();
-      }
-
-      if (link && this.querySelector('#mobile-menu').contains(link)) {
+      } else if (link && this.menuEl && this.menuEl.contains(link)) {
         this.closeMenu();
-      }
-
-      if (btnTheme) {
+      } else if (btnTheme) {
         this.toggleTheme();
       }
     });
   }
 
   toggleMenu() {
-    const menu = this.querySelector("#mobile-menu");
-    const iconOpen = this.querySelector("#menu-icon-open");
-    const iconClose = this.querySelector("#menu-icon-close");
-    const isHidden = menu.classList.contains("hidden");
+    if (!this.menuEl || !this.iconOpenEl || !this.iconCloseEl) return;
 
-    if (isHidden) {
-      menu.classList.remove("hidden");
+    if (this.menuEl.classList.contains('hidden')) {
+      this.menuEl.classList.remove('hidden');
       document.body.style.overflow = 'hidden';
-      iconOpen.classList.add("hidden");
-      iconClose.classList.remove("hidden");
+      this.iconOpenEl.classList.add('hidden');
+      this.iconCloseEl.classList.remove('hidden');
+      if (this.menuBtnEl) this.menuBtnEl.setAttribute('aria-expanded', 'true');
     } else {
       this.closeMenu();
     }
   }
 
   closeMenu() {
-    const menu = this.querySelector("#mobile-menu");
-    const iconOpen = this.querySelector("#menu-icon-open");
-    const iconClose = this.querySelector("#menu-icon-close");
+    if (!this.menuEl || !this.iconOpenEl || !this.iconCloseEl) return;
 
-    menu.classList.add("hidden");
+    this.menuEl.classList.add('hidden');
     document.body.style.overflow = '';
-    iconOpen.classList.remove("hidden");
-    iconClose.classList.add("hidden");
+    this.iconOpenEl.classList.remove('hidden');
+    this.iconCloseEl.classList.add('hidden');
+    if (this.menuBtnEl) this.menuBtnEl.setAttribute('aria-expanded', 'false');
   }
 
   toggleTheme() {
     const isDark = document.documentElement.classList.toggle('dark');
     try {
       localStorage.setItem('theme', isDark ? 'dark' : 'light');
-    } catch {
-      // The visual theme still toggles when storage is unavailable.
-    }
+    } catch {}
     this.updateIcons();
   }
 
   updateIcons() {
     const isDark = document.documentElement.classList.contains('dark');
-    const targets = [
-      { sun: '#icon-sun-desktop', moon: '#icon-moon-desktop' },
-      { sun: '#icon-sun-mobile', moon: '#icon-moon-mobile' }
-    ];
-
-    targets.forEach(t => {
-      const sun = this.querySelector(t.sun);
-      const moon = this.querySelector(t.moon);
+    this.iconTargets.forEach(({ sun, moon }) => {
       if (sun && moon) {
-        if (isDark) {
-          sun.classList.remove('hidden');
-          moon.classList.add('hidden');
-        } else {
-          sun.classList.add('hidden');
-          moon.classList.remove('hidden');
-        }
+        sun.classList.toggle('hidden', !isDark);
+        moon.classList.toggle('hidden', isDark);
       }
     });
   }
